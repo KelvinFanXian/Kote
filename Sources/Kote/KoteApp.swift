@@ -477,6 +477,7 @@ private struct PaperPage: View {
 
 private enum PaperBodyLayout {
     static let rowHeight: CGFloat = 33
+    static let fontSize: CGFloat = 21
     static let ruleColor = NSColor(srgbRed: 0.29, green: 0.39, blue: 0.34, alpha: 0.16)
 
     static func attributes(fontName: String, isPlaceholder: Bool = false) -> [NSAttributedString.Key: Any] {
@@ -485,10 +486,10 @@ private enum PaperBodyLayout {
         paragraph.maximumLineHeight = rowHeight
 
         return [
-            .font: NSFont(name: fontName, size: 18) ?? NSFont.systemFont(ofSize: 18),
+            .font: NSFont(name: fontName, size: fontSize) ?? NSFont.systemFont(ofSize: fontSize),
             .paragraphStyle: paragraph,
             // TextKit puts the extra line height above the baseline. Raise the ink into the center of the row.
-            .baselineOffset: 7,
+            .baselineOffset: 5,
             .foregroundColor: isPlaceholder
                 ? NSColor(srgbRed: 0.48, green: 0.47, blue: 0.40, alpha: 0.58)
                 : NSColor(srgbRed: 0.22, green: 0.27, blue: 0.24, alpha: 1)
