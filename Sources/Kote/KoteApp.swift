@@ -362,17 +362,6 @@ private struct PaperPage: View {
                     )
                 )
 
-            GeometryReader { geometry in
-                Path { path in
-                    for y in stride(from: 146.0, through: geometry.size.height - 46, by: 33.0) {
-                        path.move(to: CGPoint(x: 37, y: y))
-                        path.addLine(to: CGPoint(x: geometry.size.width - 27, y: y))
-                    }
-                }
-                .stroke(Palette.moss.opacity(0.10), lineWidth: 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-
             Rectangle()
                 .fill(Palette.gold.opacity(0.20))
                 .frame(width: 1)
@@ -428,27 +417,23 @@ private struct PaperPage: View {
                     .padding(.top, 8)
                     .padding(.bottom, 2)
 
-                if let onBodyChange {
-                    PaperTextEditor(text: Binding(
-                        get: { page.body },
-                        set: { onBodyChange($0) }
-                    ), fontName: fontName)
-                    .padding(.leading, -5)
-                    .overlay(alignment: .topLeading) {
-                        if page.body.isEmpty {
-                            Text("写下此刻，或一点小小的念头…")
-                                .font(.custom(fontName, size: 18))
-                                .foregroundStyle(Palette.muted.opacity(0.58))
-                                .padding(.top, 8)
-                                .allowsHitTesting(false)
+                GeometryReader { geometry in
+                    if let onBodyChange {
+                        PaperTextEditor(text: Binding(
+                            get: { page.body },
+                            set: { onBodyChange($0) }
+                        ), fontName: fontName)
+                        .id(page.id)
+                        .overlay {
+                            if page.body.isEmpty {
+                                bodyPreview(size: geometry.size, includeRules: false)
+                                    .accessibilityHidden(true)
+                                    .allowsHitTesting(false)
+                            }
                         }
+                    } else {
+                        bodyPreview(size: geometry.size, includeRules: true)
                     }
-                } else {
-                    Text(page.body)
-                        .font(.custom(fontName, size: 18))
-                        .foregroundStyle(Palette.ink)
-                        .lineSpacing(8)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
 
                 HStack {
@@ -469,6 +454,86 @@ private struct PaperPage: View {
                 .stroke(Palette.gold.opacity(0.20), lineWidth: 1)
         }
     }
+
+    private func bodyPreview(size: CGSize, includeRules: Bool) -> some View {
+        let isPlaceholder = page.body.isEmpty
+        let attributes = PaperBodyLayout.attributes(fontName: fontName, isPlaceholder: isPlaceholder)
+        let text = NSAttributedString(
+            string: isPlaceholder ? "写下此刻，或一点小小的念头…" : page.body,
+            attributes: attributes
+        )
+
+        return ZStack(alignment: .topLeading) {
+            if includeRules {
+                Path(PaperBodyLayout.rules(in: CGRect(origin: .zero, size: size)))
+                    .stroke(Color(nsColor: PaperBodyLayout.ruleColor), lineWidth: 1)
+            }
+            if size.width > 0, size.height > 0 {
+                Image(nsImage: PaperBodyLayout.preview(text, size: size))
+            }
+        }
+    }
+}
+
+private enum PaperBodyLayout {
+    static let rowHeight: CGFloat = 33
+    static let ruleColor = NSColor(srgbRed: 0.29, green: 0.39, blue: 0.34, alpha: 0.16)
+
+    static func attributes(fontName: String, isPlaceholder: Bool = false) -> [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = rowHeight
+        paragraph.maximumLineHeight = rowHeight
+
+        return [
+            .font: NSFont(name: fontName, size: 18) ?? NSFont.systemFont(ofSize: 18),
+            .paragraphStyle: paragraph,
+            // TextKit puts the extra line height above the baseline. Raise the ink into the center of the row.
+            .baselineOffset: 7,
+            .foregroundColor: isPlaceholder
+                ? NSColor(srgbRed: 0.48, green: 0.47, blue: 0.40, alpha: 0.58)
+                : NSColor(srgbRed: 0.22, green: 0.27, blue: 0.24, alpha: 1)
+        ]
+    }
+
+    static func rules(in rect: CGRect, scrollOffset: CGFloat = 0) -> CGPath {
+        let path = CGMutablePath()
+        let firstY = rect.minY + 0.5 - scrollOffset.truncatingRemainder(dividingBy: rowHeight)
+        for y in stride(from: firstY, to: rect.maxY, by: rowHeight) where y >= rect.minY {
+            path.move(to: CGPoint(x: rect.minX, y: y))
+            path.addLine(to: CGPoint(x: rect.maxX, y: y))
+        }
+        return path
+    }
+
+    static func preview(_ text: NSAttributedString, size: CGSize) -> NSImage {
+        NSImage(size: size, flipped: true) { rect in
+            let storage = NSTextStorage(attributedString: text)
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(size: rect.size)
+            container.lineFragmentPadding = 0
+            layout.addTextContainer(container)
+            storage.addLayoutManager(layout)
+            layout.drawGlyphs(forGlyphRange: layout.glyphRange(for: container), at: rect.origin)
+            return true
+        }
+    }
+}
+
+private final class RuledScrollView: NSScrollView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        PaperBodyLayout.ruleColor.setStroke()
+        let rules = NSBezierPath(cgPath: PaperBodyLayout.rules(in: bounds, scrollOffset: documentVisibleRect.minY))
+        rules.lineWidth = 1
+        rules.stroke()
+    }
+
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        needsDisplay = true
+    }
 }
 
 private struct PaperTextEditor: NSViewRepresentable {
@@ -478,14 +543,14 @@ private struct PaperTextEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = RuledScrollView()
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = false
 
-        let textView = NSTextView()
+        let textView = NSTextView(usingTextLayoutManager: false)
         textView.drawsBackground = false
         textView.isRichText = false
         textView.isEditable = true
@@ -495,13 +560,12 @@ private struct PaperTextEditor: NSViewRepresentable {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainerInset = NSSize(width: 0, height: 7)
-        textView.font = NSFont(name: fontName, size: 18) ?? .systemFont(ofSize: 18)
-        textView.textColor = NSColor(red: 0.22, green: 0.27, blue: 0.24, alpha: 1)
-        textView.string = text
-        textView.delegate = context.coordinator
-
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainerInset = .zero
         scrollView.documentView = textView
+        configure(textView)
+        scrollView.contentView.scroll(to: textView.frame.origin)
+        textView.delegate = context.coordinator
         return scrollView
     }
 
@@ -509,9 +573,15 @@ private struct PaperTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? NSTextView else { return }
         if textView.string != text {
-            textView.string = text
+            configure(textView)
         }
-        textView.font = NSFont(name: fontName, size: 18) ?? .systemFont(ofSize: 18)
+    }
+
+    private func configure(_ textView: NSTextView) {
+        let attributes = PaperBodyLayout.attributes(fontName: fontName)
+        textView.defaultParagraphStyle = attributes[.paragraphStyle] as? NSParagraphStyle
+        textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+        textView.typingAttributes = attributes
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
