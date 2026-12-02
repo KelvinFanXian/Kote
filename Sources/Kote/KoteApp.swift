@@ -3,19 +3,114 @@ import CoreText
 import SwiftUI
 
 @main
-struct KoteApp: App {
-    init() {
+enum KoteApp {
+    @MainActor
+    static func main() {
         FloralFont.register()
+        let application = NSApplication.shared
+        let delegate = KoteAppDelegate()
+        application.delegate = delegate
+        application.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { application.run() }
+    }
+}
+
+@MainActor
+private final class KoteAppDelegate: NSObject, NSApplicationDelegate {
+    private let keyboard = NotebookKeyboard()
+    private var window: NotebookWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = makeMenu()
+        let view = NSHostingView(rootView: NotebookView(keyboard: keyboard).environment(\.colorScheme, .light))
+        let window = NotebookWindow(
+            contentRect: CGRect(origin: .zero, size: view.fittingSize),
+            styleMask: [.borderless, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Kote"
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.appearance = NSAppearance(named: .aqua)
+        window.keyboard = keyboard
+        keyboard.window = window
+        window.contentView = view
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        self.window = window
     }
 
-    var body: some Scene {
-        Window("Kote", id: "notebook") {
-            NotebookView()
-                .frame(width: 442)
-                .preferredColorScheme(.light)
-        }
-        .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        window?.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        keyboard.finishTitleIfNeeded()
+        return .terminateNow
+    }
+
+    @objc private func closeNotebook() {
+        keyboard.finishTitleIfNeeded()
+        window?.close()
+    }
+    @objc private func minimizeNotebook() { window?.miniaturize(nil) }
+    @objc private func showShortcuts() { keyboard.showHelp() }
+    @objc private func undoEdit() { window?.firstResponder?.undoManager?.undo() }
+    @objc private func redoEdit() { window?.firstResponder?.undoManager?.redo() }
+
+    private func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        let appItem = NSMenuItem()
+        menu.addItem(appItem)
+        let appMenu = NSMenu(title: "Kote")
+        appItem.submenu = appMenu
+
+        let help = appMenu.addItem(withTitle: "快捷键", action: #selector(showShortcuts), keyEquivalent: "/")
+        help.target = self
+        let close = appMenu.addItem(withTitle: "关闭窗口", action: #selector(closeNotebook), keyEquivalent: "w")
+        close.target = self
+        let minimize = appMenu.addItem(withTitle: "最小化", action: #selector(minimizeNotebook), keyEquivalent: "m")
+        minimize.target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出 Kote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let editItem = NSMenuItem()
+        menu.addItem(editItem)
+        let editMenu = NSMenu(title: "编辑")
+        editItem.submenu = editMenu
+        let undo = editMenu.addItem(withTitle: "撤销", action: #selector(undoEdit), keyEquivalent: "z")
+        undo.target = self
+        let redo = editMenu.addItem(withTitle: "重做", action: #selector(redoEdit), keyEquivalent: "z")
+        redo.target = self
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        return menu
+    }
+}
+
+@MainActor
+private final class NotebookWindow: NSWindow {
+    weak var keyboard: NotebookKeyboard?
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, keyboard?.handle(event) == true { return }
+        super.sendEvent(event)
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        if keyboard?.mode == .normal { keyboard?.focusBody() }
     }
 }
 
@@ -79,13 +174,15 @@ private final class NotebookStore: ObservableObject {
         }
     }
 
-    func updateTitle(_ title: String) {
-        pages[selectedIndex].title = title
+    func updateTitle(_ title: String, pageID: UUID) {
+        guard let index = pages.firstIndex(where: { $0.id == pageID }), pages[index].title != title else { return }
+        pages[index].title = title
         save()
     }
 
-    func updateBody(_ body: String) {
-        pages[selectedIndex].body = body
+    func updateBody(_ body: String, pageID: UUID) {
+        guard let index = pages.firstIndex(where: { $0.id == pageID }), pages[index].body != body else { return }
+        pages[index].body = body
         save()
     }
 
@@ -110,7 +207,7 @@ private final class NotebookStore: ObservableObject {
         selectedIndex = index
     }
 
-    private func save() {
+    func save() {
         do {
             try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(pages)
@@ -131,67 +228,116 @@ private enum Palette {
 }
 
 private struct NotebookView: View {
+    @ObservedObject var keyboard: NotebookKeyboard
     @StateObject private var store = NotebookStore()
+    @FocusState private var titleFocused: Bool
     @State private var turningPage: NotebookPage?
     @State private var flipProgress = 0.0
     @State private var flipDirection = 1
-    @State private var showDeleteConfirmation = false
 
     private var isTurning: Bool { turningPage != nil }
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.95, green: 0.94, blue: 0.89), Color(red: 0.90, green: 0.91, blue: 0.85)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                header
-                    .padding(.horizontal, 36)
-                    .padding(.top, 28)
-                    .padding(.bottom, 4)
-
-                notebook
-
-                controls
-                    .padding(.horizontal, 36)
-
-                if let saveError = store.saveError {
-                    Text(saveError)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.red)
-                        .padding(.top, 6)
-                        .padding(.horizontal, 36)
+        notebook
+            .overlay {
+                switch keyboard.mode {
+                case .help:
+                    shortcutPanel
+                case .confirmDelete:
+                    modalPanel {
+                        Text("删除第 \(store.selectedIndex + 1) 页？")
+                            .font(.headline)
+                        Text("按回车确认，Esc 取消")
+                            .foregroundStyle(Palette.muted)
+                    }
+                default:
+                    EmptyView()
                 }
             }
-            .padding(.bottom, 14)
+            .onChange(of: keyboard.mode) { _, mode in
+                titleFocused = mode == .title
+            }
+            .onReceive(keyboard.actions, perform: perform)
+    }
+
+    private var shortcutPanel: some View {
+        modalPanel {
+            Text("Kote 快捷键")
+                .font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                shortcutRow("i / a / I / A", "插入、追加、行首、行尾")
+                shortcutRow("o / O / Esc", "下方或上方另起一行，返回普通模式")
+                shortcutRow("h j k l / w b", "移动光标，按词移动")
+                shortcutRow("0 $ / gg G", "行首行尾，正文首尾")
+                shortcutRow("x / dd / yy / p", "删字、删行、复制行、粘贴")
+                shortcutRow("u / Ctrl-r", "撤销、重做")
+                shortcutRow("[ ] / :数字", "上一页、下一页、跳到指定页")
+                shortcutRow(":title / :new", "改标题、新建一页")
+                shortcutRow(":delete / :folder", "删除当前页、打开笔记目录")
+                shortcutRow(":w / :q / :wq", "保存、关窗、保存后关窗")
+                shortcutRow("⌘M / ⌘Q / ⌘/", "最小化、退出、查看快捷键")
+            }
+            Text("冒号命令按回车执行，Esc 关闭此表。")
+                .foregroundStyle(Palette.muted)
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center) {
-            Text("Kote")
-                .font(.system(size: 30, weight: .semibold, design: .serif))
-                .foregroundStyle(Palette.ink)
-                .accessibilityAddTraits(.isHeader)
+    private func shortcutRow(_ keys: String, _ instruction: String) -> some View {
+        GridRow {
+            Text(keys).font(.system(size: 11, weight: .medium, design: .monospaced))
+            Text(instruction)
+        }
+    }
 
-            Spacer()
-
-            Button {
-                NSWorkspace.shared.open(store.directoryURL)
-            } label: {
-                Image(systemName: "folder")
-                    .font(.system(size: 16, weight: .light))
-                    .frame(width: 34, height: 34)
+    private func modalPanel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14, content: content)
+            .font(.system(size: 11))
+            .foregroundStyle(Palette.ink)
+            .padding(20)
+            .background(Palette.paper, in: RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).stroke(Palette.gold.opacity(0.35))
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Palette.moss)
-            .background(.white.opacity(0.48), in: Circle())
-            .accessibilityLabel("打开本机笔记目录")
-            .help("打开本机笔记目录")
+            .shadow(color: Palette.ink.opacity(0.3), radius: 18, y: 8)
+            .padding(18)
+    }
+
+    private var pageStatus: String? {
+        switch keyboard.mode {
+        case .insert: return "插入 · Esc 返回"
+        case .title: return "标题 · 回车结束"
+        case .command: return ":" + keyboard.command
+        default: return store.saveError ?? keyboard.message
+        }
+    }
+
+    private func perform(_ action: NotebookKeyboard.Action) {
+        switch action {
+        case .turn(let direction):
+            goToPage(store.selectedIndex + direction)
+        case .jump(let number):
+            goToPage(number - 1)
+        case .addPage:
+            guard !isTurning else { return }
+            let oldPage = store.currentPage
+            store.addPage()
+            animateTurn(from: oldPage, direction: 1)
+        case .deletePage:
+            guard !isTurning else {
+                keyboard.report("等翻页结束后再删除")
+                return
+            }
+            store.removeCurrentPage()
+        case .rename(let title):
+            store.updateTitle(title, pageID: store.currentPage.id)
+        case .write(let close):
+            store.save()
+            if store.saveError == nil {
+                if close { keyboard.window?.close() }
+                else { keyboard.report("已保存") }
+            }
+        case .openFolder:
+            NSWorkspace.shared.open(store.directoryURL)
         }
     }
 
@@ -233,78 +379,27 @@ private struct NotebookView: View {
     private func pageView(_ page: NotebookPage, editable: Bool) -> some View {
         PaperPage(
             page: page,
-            pageNumber: (store.pages.firstIndex(where: { $0.id == page.id }) ?? store.selectedIndex) + 1,
+            pageNumber: store.pages.firstIndex(where: { $0.id == page.id }).map { $0 + 1 } ?? store.selectedIndex + 1,
             fontName: FloralFont.name,
-            onTitleChange: editable ? { store.updateTitle($0) } : nil,
-            onBodyChange: editable ? { store.updateBody($0) } : nil
+            keyboard: keyboard,
+            titleFocus: $titleFocused,
+            status: editable ? pageStatus : nil,
+            onTitleChange: editable && keyboard.mode == .title ? { store.updateTitle($0, pageID: page.id) } : nil,
+            onBodyChange: editable ? { store.updateBody($0, pageID: page.id) } : nil
         )
         .frame(width: 370, height: 470)
         .shadow(color: Palette.ink.opacity(0.16), radius: 8, x: 4, y: 7)
     }
 
-    private var controls: some View {
-        HStack(spacing: 8) {
-            Button { flip(by: -1) } label: {
-                Image(systemName: "arrow.left")
-                    .frame(width: 36, height: 36)
-            }
-            .disabled(store.selectedIndex == 0 || isTurning)
-            .accessibilityLabel("上一页")
-            .help("上一页")
-
-            Text(String(format: "%02d  /  %02d", store.selectedIndex + 1, store.pages.count))
-                .font(.system(size: 12, weight: .medium, design: .serif))
-                .monospacedDigit()
-                .tracking(2)
-                .foregroundStyle(Palette.muted)
-
-            Button { flip(by: 1) } label: {
-                Image(systemName: "arrow.right")
-                    .frame(width: 36, height: 36)
-            }
-            .disabled(store.selectedIndex == store.pages.count - 1 || isTurning)
-            .accessibilityLabel("下一页")
-            .help("下一页")
-
-            Spacer()
-
-            Button {
-                guard !isTurning else { return }
-                let oldPage = store.currentPage
-                store.addPage()
-                animateTurn(from: oldPage, direction: 1)
-            } label: {
-                Image(systemName: "plus")
-                    .frame(width: 36, height: 36)
-            }
-            .disabled(isTurning)
-            .accessibilityLabel("新添一页")
-            .help("新添一页")
-
-            Button {
-                showDeleteConfirmation = true
-            } label: {
-                Image(systemName: "trash")
-                    .frame(width: 36, height: 36)
-            }
-            .disabled(isTurning)
-            .accessibilityLabel("撕去这一页")
-            .help("撕去这一页")
-            .confirmationDialog("撕去这一页？", isPresented: $showDeleteConfirmation) {
-                Button("撕去这一页", role: .destructive) { store.removeCurrentPage() }
-                Button("留下", role: .cancel) {}
-            } message: {
-                Text("这一页的文字会从本机笔记中删除。")
-            }
+    private func goToPage(_ target: Int) {
+        guard !isTurning else { return }
+        guard store.pages.indices.contains(target) else {
+            keyboard.report("页码范围 1–\(store.pages.count)")
+            return
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(Palette.moss)
-    }
-
-    private func flip(by direction: Int) {
-        let target = store.selectedIndex + direction
-        guard store.pages.indices.contains(target), !isTurning else { return }
+        guard target != store.selectedIndex else { return }
         let oldPage = store.currentPage
+        let direction = target > store.selectedIndex ? 1 : -1
         store.select(target)
         animateTurn(from: oldPage, direction: direction)
     }
@@ -348,6 +443,9 @@ private struct PaperPage: View {
     let page: NotebookPage
     let pageNumber: Int
     let fontName: String
+    let keyboard: NotebookKeyboard
+    let titleFocus: FocusState<Bool>.Binding
+    let status: String?
     let onTitleChange: ((String) -> Void)?
     let onBodyChange: ((String) -> Void)?
 
@@ -404,10 +502,12 @@ private struct PaperPage: View {
                     .textFieldStyle(.plain)
                     .font(.custom(fontName, size: 24))
                     .foregroundStyle(Palette.ink)
+                    .focused(titleFocus)
                 } else {
                     Text(page.title.isEmpty ? "这一页的名字" : page.title)
                         .font(.custom(fontName, size: 24))
-                        .foregroundStyle(Palette.ink)
+                        .foregroundStyle(page.title.isEmpty ? Palette.muted.opacity(0.58) : Palette.ink)
+                        .lineLimit(1)
                 }
 
                 Text("·  ·  ·")
@@ -422,7 +522,7 @@ private struct PaperPage: View {
                         PaperTextEditor(text: Binding(
                             get: { page.body },
                             set: { onBodyChange($0) }
-                        ), fontName: fontName)
+                        ), fontName: fontName, keyboard: keyboard)
                         .id(page.id)
                         .overlay {
                             if page.body.isEmpty {
@@ -437,11 +537,18 @@ private struct PaperPage: View {
                 }
 
                 HStack {
+                    if let status {
+                        Text(status)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                    }
                     Spacer()
                     Image(systemName: "leaf")
                         .font(.system(size: 12, weight: .ultraLight))
                         .foregroundStyle(Palette.gold)
                 }
+                .frame(height: 12)
                 .padding(.top, 5)
             }
             .padding(.leading, 43)
@@ -523,7 +630,15 @@ private enum PaperBodyLayout {
 }
 
 private final class RuledScrollView: NSScrollView {
+    weak var keyboard: NotebookKeyboard?
     override var isFlipped: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, let editor = documentView as? NSTextView {
+            keyboard?.attachBody(editor)
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -542,11 +657,13 @@ private final class RuledScrollView: NSScrollView {
 private struct PaperTextEditor: NSViewRepresentable {
     @Binding var text: String
     let fontName: String
+    let keyboard: NotebookKeyboard
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = RuledScrollView()
+        scrollView.keyboard = keyboard
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
         scrollView.borderType = .noBorder
@@ -567,6 +684,7 @@ private struct PaperTextEditor: NSViewRepresentable {
         textView.textContainerInset = .zero
         scrollView.documentView = textView
         configure(textView)
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
         scrollView.contentView.scroll(to: textView.frame.origin)
         textView.delegate = context.coordinator
         return scrollView
@@ -587,8 +705,10 @@ private struct PaperTextEditor: NSViewRepresentable {
         textView.typingAttributes = attributes
     }
 
+    @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: PaperTextEditor
+        private let pageUndoManager = UndoManager()
 
         init(_ parent: PaperTextEditor) {
             self.parent = parent
@@ -598,5 +718,7 @@ private struct PaperTextEditor: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             parent.text = textView.string
         }
+
+        func undoManager(for view: NSTextView) -> UndoManager? { pageUndoManager }
     }
 }
