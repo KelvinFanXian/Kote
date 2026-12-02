@@ -33,7 +33,8 @@ private final class KoteAppDelegate: NSObject, NSApplicationDelegate {
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = true
+        window.isMovable = true
+        window.hasShadow = false
         window.appearance = NSAppearance(named: .aqua)
         window.keyboard = keyboard
         keyboard.window = window
@@ -346,18 +347,19 @@ private struct NotebookView: View {
             RoundedRectangle(cornerRadius: 21)
                 .fill(Palette.moss.gradient)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 16)
-                        .stroke(Palette.gold.opacity(0.55), lineWidth: 1)
-                        .padding(10)
+                    RoundedRectangle(cornerRadius: 21)
+                        .strokeBorder(Palette.ink.opacity(0.25), lineWidth: 1)
                 }
                 .frame(width: 378, height: 475)
-                .rotationEffect(.degrees(1.3))
                 .offset(x: 8, y: 10)
-                .shadow(color: Palette.ink.opacity(0.23), radius: 22, x: 8, y: 16)
 
-            ForEach(0..<3) { layer in
+            ForEach((0..<3).reversed(), id: \.self) { layer in
                 RoundedRectangle(cornerRadius: 18)
-                    .fill(Color(red: 0.88 + Double(layer) * 0.025, green: 0.85 + Double(layer) * 0.025, blue: 0.77 + Double(layer) * 0.025))
+                    .fill(Color(
+                        red: 0.95 - Double(layer) * 0.025,
+                        green: 0.92 - Double(layer) * 0.025,
+                        blue: 0.84 - Double(layer) * 0.025
+                    ))
                     .frame(width: 370, height: 470)
                     .offset(x: CGFloat(layer) * 2 + 1, y: CGFloat(layer) * 3 + 3)
             }
@@ -388,7 +390,22 @@ private struct NotebookView: View {
             onBodyChange: editable ? { store.updateBody($0, pageID: page.id) } : nil
         )
         .frame(width: 370, height: 470)
-        .shadow(color: Palette.ink.opacity(0.16), radius: 8, x: 4, y: 7)
+        .overlay(alignment: .top) {
+            if editable { pageDragHandle }
+        }
+    }
+
+    private var pageDragHandle: some View {
+        HStack(spacing: 4) {
+            Circle().frame(width: 2, height: 2)
+            Capsule().frame(width: 20, height: 2)
+            Circle().frame(width: 2, height: 2)
+        }
+        .foregroundStyle(Palette.gold.opacity(0.85))
+        .accessibilityHidden(true)
+        .frame(maxWidth: .infinity)
+        .frame(height: 22)
+        .overlay { PaperDragRegion() }
     }
 
     private func goToPage(_ target: Int) {
@@ -414,6 +431,28 @@ private struct NotebookView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.64) {
             turningPage = nil
             flipProgress = 0
+        }
+    }
+}
+
+private struct PaperDragRegion: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragView {
+        let view = DragView()
+        view.toolTip = "拖动窗口"
+        return view
+    }
+
+    func updateNSView(_ view: DragView, context: Context) {}
+
+    final class DragView: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .openHand)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
         }
     }
 }
@@ -558,7 +597,7 @@ private struct PaperPage: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 18)
-                .stroke(Palette.gold.opacity(0.20), lineWidth: 1)
+                .strokeBorder(Palette.gold.opacity(0.20), lineWidth: 1)
         }
     }
 
