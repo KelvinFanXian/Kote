@@ -309,7 +309,8 @@ private struct NotebookView: View {
                 .font(.headline)
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
                 shortcutRow("i / a / I / A", "插入、追加、行首、行尾")
-                shortcutRow("o / O / Esc", "下方或上方另起一行，返回普通模式")
+                shortcutRow("o / O", "下方或上方另起一行")
+                shortcutRow("Ctrl+C / Esc / Ctrl-[", "退出编辑，返回普通模式")
                 shortcutRow("h j k l / w b", "移动光标，按词移动")
                 shortcutRow("0 $ / gg G", "行首行尾，正文首尾")
                 shortcutRow("x / dd / yy / p", "删字、删行、复制行、粘贴")
@@ -347,8 +348,8 @@ private struct NotebookView: View {
 
     private var pageStatus: String? {
         switch keyboard.mode {
-        case .insert: return "插入 · Esc 返回"
-        case .title: return "标题 · 回车结束"
+        case .insert: return "插入 · Ctrl+C 返回"
+        case .title: return "标题 · 回车或 Ctrl+C 结束"
         case .command: return ":" + keyboard.command
         default: return store.saveError ?? keyboard.message
         }

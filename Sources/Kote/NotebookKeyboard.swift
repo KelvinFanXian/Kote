@@ -62,14 +62,17 @@ final class NotebookKeyboard: ObservableObject {
         if modifiers.contains(.command) { return false }
         if modifiers.contains(.option) { return mode != .insert && mode != .title }
 
-        let isEscape = event.keyCode == 53 || (modifiers.contains(.control) && key == "[")
+        let isEditing = mode == .insert || mode == .title
+        let isControl = modifiers.contains(.control)
+        let isEscape = event.keyCode == 53 || (isControl && key == "[")
+        let exitsEditing = isEditing && isControl && key.lowercased() == "c"
         let isReturn = event.keyCode == 36 || event.keyCode == 76
-        if (mode == .insert || mode == .title),
+        if isEditing,
            let input = window?.firstResponder as? NSTextView, input.hasMarkedText() {
             return false
         }
 
-        if isEscape {
+        if isEscape || exitsEditing {
             if mode == .title { finishTitleIfNeeded() }
             else { setMode(.normal) }
             return true
@@ -107,7 +110,7 @@ final class NotebookKeyboard: ObservableObject {
                 focusBody()
                 return false
             }
-            return handleNormalKey(key, event: event, control: modifiers.contains(.control))
+            return handleNormalKey(key, event: event, control: isControl)
         }
     }
 
