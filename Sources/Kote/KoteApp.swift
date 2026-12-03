@@ -756,6 +756,14 @@ private final class RuledScrollView: NSScrollView {
     }
 }
 
+private final class PaperBodyTextView: NSTextView {
+    weak var keyboard: NotebookKeyboard?
+
+    override var shouldDrawInsertionPoint: Bool {
+        keyboard?.mode == .insert && super.shouldDrawInsertionPoint
+    }
+}
+
 private struct PaperTextEditor: NSViewRepresentable {
     @Binding var text: String
     let fontName: String
@@ -772,7 +780,8 @@ private struct PaperTextEditor: NSViewRepresentable {
         scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = false
 
-        let textView = NSTextView(usingTextLayoutManager: false)
+        let textView = PaperBodyTextView(usingTextLayoutManager: false)
+        textView.keyboard = keyboard
         textView.drawsBackground = false
         textView.isRichText = false
         textView.isEditable = true

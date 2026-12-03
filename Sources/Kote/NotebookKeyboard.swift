@@ -11,7 +11,13 @@ final class NotebookKeyboard: ObservableObject {
         case turn(Int), jump(Int), addPage, deletePage, rename(String), write(close: Bool), openFolder
     }
 
-    @Published private(set) var mode: Mode = .normal
+    @Published private(set) var mode: Mode = .normal {
+        didSet {
+            guard (oldValue == .insert) != (mode == .insert) else { return }
+            bodyEditor?.updateInsertionPointStateAndRestartTimer(mode == .insert)
+            bodyEditor?.needsDisplay = true
+        }
+    }
     @Published private(set) var command = ""
     @Published private(set) var message: String?
     let actions = PassthroughSubject<Action, Never>()
