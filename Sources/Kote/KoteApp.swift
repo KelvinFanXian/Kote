@@ -347,12 +347,8 @@ private struct NotebookView: View {
     }
 
     private var pageStatus: String? {
-        switch keyboard.mode {
-        case .insert: return "插入 · Ctrl+C 返回"
-        case .title: return "标题 · 回车或 Ctrl+C 结束"
-        case .command: return ":" + keyboard.command
-        default: return store.saveError ?? keyboard.message
-        }
+        if keyboard.mode == .command { return ":" + keyboard.command }
+        return store.saveError ?? keyboard.message
     }
 
     private func perform(_ action: NotebookKeyboard.Action) {
@@ -776,11 +772,25 @@ private final class PaperBodyTextView: NSTextView {
         let selection = selectedRange()
         guard selection.length == 0 else { return }
 
-        let screenRect = firstRect(forCharacterRange: selection, actualRange: nil)
-        let caretRect = convert(window.convertFromScreen(screenRect), from: nil)
+        let text = string as NSString
+        var range = selection
+        if selection.location < text.length {
+            let character = text.rangeOfComposedCharacterSequence(at: selection.location)
+            if text.rangeOfCharacter(from: .newlines, range: character).location == NSNotFound {
+                range = character
+            }
+        }
+
+        let screenRect = firstRect(forCharacterRange: range, actualRange: nil)
+        var caretRect = convert(window.convertFromScreen(screenRect), from: nil)
         guard caretRect.height > 0 else { return }
-        insertionPointColor.setFill()
-        NSRect(x: caretRect.minX, y: caretRect.minY, width: 1, height: caretRect.height).fill()
+        if range.length == 0 || caretRect.width == 0 {
+            let size = (typingAttributes[.font] as? NSFont)?.pointSize ?? PaperBodyLayout.fontSize
+            caretRect.size.width = size * 0.65
+        }
+        caretRect.origin.x = min(caretRect.minX, bounds.maxX - caretRect.width)
+        insertionPointColor.withAlphaComponent(0.3).setFill()
+        caretRect.fill()
     }
 }
 
