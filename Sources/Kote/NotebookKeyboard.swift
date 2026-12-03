@@ -13,7 +13,7 @@ final class NotebookKeyboard: ObservableObject {
 
     @Published private(set) var mode: Mode = .normal {
         didSet {
-            guard (oldValue == .insert) != (mode == .insert) else { return }
+            guard oldValue != mode else { return }
             bodyEditor?.updateInsertionPointStateAndRestartTimer(mode == .insert)
             bodyEditor?.needsDisplay = true
         }

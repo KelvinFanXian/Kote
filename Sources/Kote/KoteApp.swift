@@ -762,6 +762,25 @@ private final class PaperBodyTextView: NSTextView {
     override var shouldDrawInsertionPoint: Bool {
         keyboard?.mode == .insert && super.shouldDrawInsertionPoint
     }
+
+    override func updateInsertionPointStateAndRestartTimer(_ restartFlag: Bool) {
+        super.updateInsertionPointStateAndRestartTimer(restartFlag)
+        if keyboard?.mode == .normal { setNeedsDisplay(visibleRect) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard keyboard?.mode == .normal, let window, window.isKeyWindow,
+              window.firstResponder === self else { return }
+        let selection = selectedRange()
+        guard selection.length == 0 else { return }
+
+        let screenRect = firstRect(forCharacterRange: selection, actualRange: nil)
+        let caretRect = convert(window.convertFromScreen(screenRect), from: nil)
+        guard caretRect.height > 0 else { return }
+        insertionPointColor.setFill()
+        NSRect(x: caretRect.minX, y: caretRect.minY, width: 1, height: caretRect.height).fill()
+    }
 }
 
 private struct PaperTextEditor: NSViewRepresentable {
