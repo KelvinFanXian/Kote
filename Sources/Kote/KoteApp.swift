@@ -636,8 +636,6 @@ private enum PaperBodyLayout {
             .paragraphStyle: paragraph,
             // TextKit puts the extra line height above the baseline. Raise the ink into the center of the row.
             .baselineOffset: 5,
-            // The calligraphy font has one weight. A negative stroke width draws both the fill and a thin outline.
-            .strokeWidth: isPlaceholder ? 0 : -2.4,
             .foregroundColor: isPlaceholder
                 ? NSColor(srgbRed: 0.48, green: 0.47, blue: 0.40, alpha: 0.58)
                 : NSColor(srgbRed: 0.22, green: 0.27, blue: 0.24, alpha: 1)
