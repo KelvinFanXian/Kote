@@ -271,14 +271,18 @@ private enum Palette {
 }
 
 private struct NotebookView: View {
+    private struct PageTurn {
+        let previousPage: NotebookPage
+        let isBackward: Bool
+    }
+
     @ObservedObject var keyboard: NotebookKeyboard
     @StateObject private var store = NotebookStore()
     @FocusState private var titleFocused: Bool
-    @State private var turningPage: NotebookPage?
+    @State private var pageTurn: PageTurn?
     @State private var flipProgress = 0.0
-    @State private var flipDirection = 1
 
-    private var isTurning: Bool { turningPage != nil }
+    private var isTurning: Bool { pageTurn != nil }
 
     var body: some View {
         notebook
@@ -361,7 +365,7 @@ private struct NotebookView: View {
             guard !isTurning else { return }
             let oldPage = store.currentPage
             store.addPage()
-            animateTurn(from: oldPage, direction: 1)
+            animateTurn(from: oldPage)
         case .deletePage:
             guard !isTurning else {
                 keyboard.report("等翻页结束后再删除")
@@ -405,9 +409,14 @@ private struct NotebookView: View {
 
             pageView(store.currentPage, editable: true)
 
-            if let turningPage {
-                pageView(turningPage, editable: false)
-                    .modifier(PageTurnModifier(progress: flipProgress, direction: flipDirection))
+            if let pageTurn {
+                if pageTurn.isBackward {
+                    pageView(pageTurn.previousPage, editable: false)
+                        .allowsHitTesting(false)
+                }
+
+                pageView(pageTurn.isBackward ? store.currentPage : pageTurn.previousPage, editable: false)
+                    .modifier(PageTurnModifier(progress: flipProgress, isBackward: pageTurn.isBackward))
                     .frame(width: 410, height: 500)
                     .clipped()
                     .allowsHitTesting(false)
@@ -432,6 +441,7 @@ private struct NotebookView: View {
         .overlay(alignment: .top) {
             if editable { pageDragHandle }
         }
+        .accessibilityHidden(!editable)
     }
 
     private var pageDragHandle: some View {
@@ -455,20 +465,18 @@ private struct NotebookView: View {
         }
         guard target != store.selectedIndex else { return }
         let oldPage = store.currentPage
-        let direction = target > store.selectedIndex ? 1 : -1
+        let isBackward = target < store.selectedIndex
         store.select(target)
-        animateTurn(from: oldPage, direction: direction)
+        animateTurn(from: oldPage, isBackward: isBackward)
     }
 
-    private func animateTurn(from oldPage: NotebookPage, direction: Int) {
-        turningPage = oldPage
-        flipDirection = direction
+    private func animateTurn(from oldPage: NotebookPage, isBackward: Bool = false) {
+        pageTurn = PageTurn(previousPage: oldPage, isBackward: isBackward)
         flipProgress = 0
         withAnimation(.easeInOut(duration: 0.62)) {
             flipProgress = 1
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.64) {
-            turningPage = nil
+        } completion: {
+            pageTurn = nil
             flipProgress = 0
         }
     }
@@ -498,7 +506,7 @@ private struct PaperDragRegion: NSViewRepresentable {
 
 private struct PageTurnModifier: ViewModifier, Animatable {
     var progress: Double
-    let direction: Int
+    let isBackward: Bool
 
     nonisolated var animatableData: Double {
         get { progress }
@@ -506,14 +514,15 @@ private struct PageTurnModifier: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        content
+        let fold = isBackward ? 1 - progress : progress
+        return content
             .rotation3DEffect(
-                .degrees(Double(direction) * -180 * progress),
+                .degrees(-180 * fold),
                 axis: (x: 0, y: 1, z: 0),
-                anchor: direction == 1 ? .leading : .trailing,
+                anchor: .leading,
                 perspective: 0.25
             )
-            .opacity(progress < 0.5 ? 1 : 0)
+            .opacity(fold < 0.5 ? 1 : 0)
     }
 }
 
