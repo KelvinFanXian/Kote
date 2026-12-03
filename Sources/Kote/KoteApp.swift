@@ -62,6 +62,7 @@ private final class KoteAppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func minimizeNotebook() { window?.miniaturize(nil) }
     @objc private func showShortcuts() { keyboard.showHelp() }
+    @objc private func openWeatherSource() { NSWorkspace.shared.open(PageWeather.sourceURL) }
     @objc private func undoEdit() { window?.firstResponder?.undoManager?.undo() }
     @objc private func redoEdit() { window?.firstResponder?.undoManager?.redo() }
 
@@ -74,6 +75,8 @@ private final class KoteAppDelegate: NSObject, NSApplicationDelegate {
 
         let help = appMenu.addItem(withTitle: "快捷键", action: #selector(showShortcuts), keyEquivalent: "/")
         help.target = self
+        let weatherSource = appMenu.addItem(withTitle: "天气数据由 Open-Meteo 提供", action: #selector(openWeatherSource), keyEquivalent: "")
+        weatherSource.target = self
         let close = appMenu.addItem(withTitle: "关闭窗口", action: #selector(closeNotebook), keyEquivalent: "w")
         close.target = self
         let minimize = appMenu.addItem(withTitle: "最小化", action: #selector(minimizeNotebook), keyEquivalent: "m")
@@ -639,17 +642,11 @@ private struct PaperPage: View {
                 .tracking(1.3)
             Spacer(minLength: 0)
             if let weather = page.weather {
-                Link(destination: PageWeather.sourceURL) {
-                    HStack(spacing: 4) {
-                        Text(weather.condition)
-                        Text(weather.temperature)
-                        Text("Open-Meteo")
-                            .font(.system(size: 8))
-                    }
-                }
-                .buttonStyle(.plain)
-                .help("天气来源：Open-Meteo。温度取整。")
-                .accessibilityLabel("\(weather.condition)，\(weather.temperature)，来源 Open-Meteo")
+                let summary = [weather.condition, weather.temperatureRange].compactMap { $0 }.joined(separator: " ")
+                Link(summary, destination: PageWeather.sourceURL)
+                    .buttonStyle(.plain)
+                    .help("天气来源：Open-Meteo。温度取整。")
+                    .accessibilityLabel("\(summary)，来源 Open-Meteo")
             }
             Text(page.dateLabel)
                 .tracking(0.7)

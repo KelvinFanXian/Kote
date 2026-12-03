@@ -2,15 +2,26 @@ import CoreLocation
 import Foundation
 
 struct PageWeather: Codable, Equatable, Sendable {
+    struct DailyTemperatures: Codable, Equatable, Sendable {
+        let low: Double
+        let high: Double
+    }
+
     let celsius: Double
     let code: Int
     let observedAt: Date
+    let dailyTemperatures: DailyTemperatures?
 
     static let sourceURL = URL(string: "https://open-meteo.com/en/licence")!
 
-    var temperature: String {
+    var temperatureRange: String? {
+        guard let dailyTemperatures, dailyTemperatures.low <= dailyTemperatures.high else { return nil }
+        return "\(wholeDegrees(dailyTemperatures.low))–\(wholeDegrees(dailyTemperatures.high))°C"
+    }
+
+    private func wholeDegrees(_ celsius: Double) -> String {
         let rounded = celsius.rounded()
-        return (rounded == 0 ? 0 : rounded).formatted(.number.precision(.fractionLength(0))) + "°C"
+        return (rounded == 0 ? 0 : rounded).formatted(.number.precision(.fractionLength(0)))
     }
 
     var condition: String {
@@ -49,8 +60,12 @@ enum OpenMeteo {
             URLQueryItem(name: "latitude", value: String((coordinate.latitude * 100).rounded() / 100)),
             URLQueryItem(name: "longitude", value: String((coordinate.longitude * 100).rounded() / 100)),
             URLQueryItem(name: "current", value: "temperature_2m,weather_code"),
+            URLQueryItem(name: "daily", value: "temperature_2m_min,temperature_2m_max"),
             URLQueryItem(name: "temperature_unit", value: "celsius"),
-            URLQueryItem(name: "timeformat", value: "unixtime")
+            URLQueryItem(name: "timeformat", value: "unixtime"),
+            URLQueryItem(name: "timezone", value: "auto"),
+            URLQueryItem(name: "past_days", value: "1"),
+            URLQueryItem(name: "forecast_days", value: "1")
         ]
         guard let url = endpoint.url else { return nil }
 
@@ -60,10 +75,16 @@ enum OpenMeteo {
             guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
                 return nil
             }
-            let current = try JSONDecoder().decode(Response.self, from: data).current
+            let forecast = try JSONDecoder().decode(Response.self, from: data)
+            let current = forecast.current
             let observedAt = Date(timeIntervalSince1970: current.time)
             guard current.celsius.isFinite, abs(observedAt.timeIntervalSince(createdAt)) <= 3600 else { return nil }
-            return PageWeather(celsius: current.celsius, code: current.weatherCode, observedAt: observedAt)
+            return PageWeather(
+                celsius: current.celsius,
+                code: current.weatherCode,
+                observedAt: observedAt,
+                dailyTemperatures: forecast.temperatures(on: createdAt)
+            )
         } catch {
             return nil
         }
@@ -82,7 +103,39 @@ enum OpenMeteo {
             }
         }
 
+        struct Daily: Decodable {
+            let time: [Double]
+            let lows: [Double?]
+            let highs: [Double?]
+
+            enum CodingKeys: String, CodingKey {
+                case time
+                case lows = "temperature_2m_min"
+                case highs = "temperature_2m_max"
+            }
+        }
+
         let current: Current
+        let daily: Daily?
+        let utcOffset: Int
+
+        enum CodingKeys: String, CodingKey {
+            case current, daily
+            case utcOffset = "utc_offset_seconds"
+        }
+
+        func temperatures(on date: Date) -> PageWeather.DailyTemperatures? {
+            guard let daily, let timeZone = TimeZone(secondsFromGMT: utcOffset) else { return nil }
+            // Open-Meteo uses the same UTC offset for the whole daily response.
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let midnight = calendar.startOfDay(for: date).timeIntervalSince1970
+            guard let index = daily.time.firstIndex(of: midnight),
+                  daily.lows.indices.contains(index), daily.highs.indices.contains(index),
+                  let low = daily.lows[index], let high = daily.highs[index],
+                  low.isFinite, high.isFinite, low <= high else { return nil }
+            return PageWeather.DailyTemperatures(low: low, high: high)
+        }
     }
 }
 
