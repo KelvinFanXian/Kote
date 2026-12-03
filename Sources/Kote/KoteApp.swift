@@ -6,7 +6,7 @@ import SwiftUI
 enum KoteApp {
     @MainActor
     static func main() {
-        FloralFont.register()
+        NotebookFont.register()
         let application = NSApplication.shared
         let delegate = KoteAppDelegate()
         application.delegate = delegate
@@ -116,20 +116,21 @@ private final class NotebookWindow: NSWindow {
 }
 
 @MainActor
-private enum FloralFont {
-    static var name = "Songti SC"
+private enum NotebookFont {
+    private(set) static var name = "Songti SC"
 
     static func register() {
-        guard let url = Bundle.module.url(
-            forResource: "HanyiSentyFlorCalligraphy",
-            withExtension: "ttf"
-        ) else { return }
-
-        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-        if let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
-           let descriptor = descriptors.first,
-           let postScriptName = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String {
+        let local = NotebookStore.defaultDirectory.appendingPathComponent("KoteFont.ttf")
+        let bundled = Bundle.module.url(forResource: "Slideyouran-Regular", withExtension: "ttf")
+        for url in [local, bundled].compactMap({ $0 }) {
+            guard FileManager.default.fileExists(atPath: url.path),
+                  let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+                  let descriptor = descriptors.first,
+                  let postScriptName = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String else { continue }
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            guard NSFont(name: postScriptName, size: PaperBodyLayout.fontSize) != nil else { continue }
             name = postScriptName
+            return
         }
     }
 }
@@ -150,11 +151,15 @@ private final class NotebookStore: ObservableObject {
     let directoryURL: URL
     private let fileURL: URL
 
+    static var defaultDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("HuaJian", isDirectory: true)
+    }
+
     var currentPage: NotebookPage { pages[selectedIndex] }
 
     init() {
-        directoryURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("HuaJian", isDirectory: true)
+        directoryURL = Self.defaultDirectory
         fileURL = directoryURL.appendingPathComponent("pages.json")
         try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
 
@@ -382,7 +387,7 @@ private struct NotebookView: View {
         PaperPage(
             page: page,
             pageNumber: store.pages.firstIndex(where: { $0.id == page.id }).map { $0 + 1 } ?? store.selectedIndex + 1,
-            fontName: FloralFont.name,
+            fontName: NotebookFont.name,
             keyboard: keyboard,
             titleFocus: $titleFocused,
             status: editable ? pageStatus : nil,
@@ -627,19 +632,28 @@ private enum PaperBodyLayout {
     static let ruleColor = NSColor(srgbRed: 0.29, green: 0.39, blue: 0.34, alpha: 0.16)
 
     static func attributes(fontName: String, isPlaceholder: Bool = false) -> [NSAttributedString.Key: Any] {
+        let font = NSFont(name: fontName, size: fontSize) ?? NSFont.systemFont(ofSize: fontSize)
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = rowHeight
         paragraph.maximumLineHeight = rowHeight
 
         return [
-            .font: NSFont(name: fontName, size: fontSize) ?? NSFont.systemFont(ofSize: fontSize),
+            .font: font,
             .paragraphStyle: paragraph,
-            // TextKit puts the extra line height above the baseline. Raise the ink into the center of the row.
-            .baselineOffset: 5,
+            .baselineOffset: baselineOffset(for: font),
             .foregroundColor: isPlaceholder
                 ? NSColor(srgbRed: 0.48, green: 0.47, blue: 0.40, alpha: 0.58)
                 : NSColor(srgbRed: 0.22, green: 0.27, blue: 0.24, alpha: 1)
         ]
+    }
+
+    private static func baselineOffset(for font: NSFont) -> CGFloat {
+        let layout = NSLayoutManager()
+        let defaultHeight = layout.defaultLineHeight(for: font)
+        let baseline = layout.defaultBaselineOffset(for: font) + max(0, rowHeight - defaultHeight)
+        let sample = NSAttributedString(string: "方田小楷", attributes: [.font: font])
+        let ink = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(sample), .useGlyphPathBounds)
+        return (baseline - ink.midY - rowHeight / 2).rounded()
     }
 
     static func rules(in rect: CGRect, scrollOffset: CGFloat = 0) -> CGPath {

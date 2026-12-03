@@ -2,10 +2,10 @@
 set -eu
 
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-font_file="$root_dir/Sources/Kote/Resources/Fonts/HanyiSentyFlorCalligraphy.ttf"
+font_file="$root_dir/Sources/Kote/Resources/Fonts/Slideyouran-Regular.ttf"
 
 if [ ! -s "$font_file" ]; then
-    echo '缺少簪花小楷字体。请先运行 sh scripts/install-font.sh' >&2
+    echo '缺少演示悠然小楷字体。请先运行 sh scripts/install-font.sh' >&2
     exit 1
 fi
 
@@ -20,6 +20,7 @@ bin_dir=$(swift build -c release --scratch-path "$root_dir/.build/swift" --disab
 app_dir="$root_dir/.build/Kote.app"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 cp "$bin_dir/Kote" "$app_dir/Contents/MacOS/Kote"
+rm -rf "$app_dir/Contents/Resources/Kote_Kote.bundle"
 cp -R "$bin_dir/Kote_Kote.bundle" "$app_dir/Contents/Resources/"
 
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'
