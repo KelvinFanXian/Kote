@@ -2,10 +2,10 @@
 set -eu
 
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-font_file="$root_dir/Sources/Kote/Resources/Fonts/Slideyouran-Regular.ttf"
+font_file="$root_dir/Sources/Kote/Resources/Fonts/HanyiSentyFlorCalligraphy.ttf"
 
 if [ ! -s "$font_file" ]; then
-    echo '缺少演示悠然小楷字体。请先运行 sh scripts/install-font.sh' >&2
+    echo '缺少汉仪新蒂簪花小楷字体。请先运行 sh scripts/install-font.sh' >&2
     exit 1
 fi
 
@@ -39,6 +39,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>NSLocationUsageDescription</key><string>新建笔记时，用大致位置查询当天的天气和温度。</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>新建笔记时，用大致位置查询当天的天气和温度。</string>
 </dict>
 </plist>
 PLIST

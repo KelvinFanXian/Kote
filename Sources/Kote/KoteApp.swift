@@ -121,7 +121,7 @@ private enum NotebookFont {
 
     static func register() {
         let local = NotebookStore.defaultDirectory.appendingPathComponent("KoteFont.ttf")
-        let bundled = Bundle.module.url(forResource: "Slideyouran-Regular", withExtension: "ttf")
+        let bundled = Bundle.module.url(forResource: "HanyiSentyFlorCalligraphy", withExtension: "ttf")
         for url in [local, bundled].compactMap({ $0 }) {
             guard FileManager.default.fileExists(atPath: url.path),
                   let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
@@ -140,6 +140,24 @@ private struct NotebookPage: Codable, Identifiable {
     var title = ""
     var body = ""
     var createdAt = Date()
+    var creationTimeZone: String? = TimeZone.current.identifier
+    var weather: PageWeather?
+
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = creationTimeZone.flatMap(TimeZone.init(identifier:)) ?? .autoupdatingCurrent
+        return calendar
+    }
+
+    var dateLabel: String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: createdAt)
+        return String(format: "%04d/%02d/%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    var weekdayLabel: String {
+        let labels = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        return labels[calendar.component(.weekday, from: createdAt) - 1]
+    }
 }
 
 @MainActor
@@ -150,6 +168,7 @@ private final class NotebookStore: ObservableObject {
 
     let directoryURL: URL
     private let fileURL: URL
+    private let fetchWeather: @MainActor (Date) async -> PageWeather?
 
     static var defaultDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -158,8 +177,14 @@ private final class NotebookStore: ObservableObject {
 
     var currentPage: NotebookPage { pages[selectedIndex] }
 
-    init() {
-        directoryURL = Self.defaultDirectory
+    init(
+        directoryURL: URL = NotebookStore.defaultDirectory,
+        fetchWeather: @escaping @MainActor (Date) async -> PageWeather? = {
+            await PageWeatherService.shared.snapshot(near: $0)
+        }
+    ) {
+        self.directoryURL = directoryURL
+        self.fetchWeather = fetchWeather
         fileURL = directoryURL.appendingPathComponent("pages.json")
         try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
 
@@ -193,9 +218,18 @@ private final class NotebookStore: ObservableObject {
     }
 
     func addPage() {
-        pages.append(NotebookPage())
+        let page = NotebookPage()
+        pages.append(page)
         selectedIndex = pages.count - 1
         save()
+
+        Task { [weak self, fetchWeather] in
+            guard let weather = await fetchWeather(page.createdAt),
+                  let self,
+                  let index = pages.firstIndex(where: { $0.id == page.id }) else { return }
+            pages[index].weather = weather
+            save()
+        }
     }
 
     func removeCurrentPage() {
@@ -523,14 +557,7 @@ private struct PaperPage: View {
             .padding(.vertical, 38)
 
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(String(format: "NO. %03d", pageNumber))
-                    Spacer()
-                    Text(page.createdAt.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)))
-                }
-                .font(.system(size: 10, weight: .medium, design: .serif))
-                .tracking(1.7)
-                .foregroundStyle(Palette.muted)
+                pageHeader
 
                 Rectangle()
                     .fill(Palette.gold.opacity(0.44))
@@ -604,6 +631,33 @@ private struct PaperPage: View {
             RoundedRectangle(cornerRadius: 18)
                 .strokeBorder(Palette.gold.opacity(0.20), lineWidth: 1)
         }
+    }
+
+    private var pageHeader: some View {
+        HStack(spacing: 8) {
+            Text(String(format: "NO. %03d", pageNumber))
+                .tracking(1.3)
+            Spacer(minLength: 0)
+            if let weather = page.weather {
+                Link(destination: PageWeather.sourceURL) {
+                    HStack(spacing: 4) {
+                        Text(weather.condition)
+                        Text(weather.temperature)
+                        Text("Open-Meteo")
+                            .font(.system(size: 8))
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("天气来源：Open-Meteo。温度取整。")
+                .accessibilityLabel("\(weather.condition)，\(weather.temperature)，来源 Open-Meteo")
+            }
+            Text(page.dateLabel)
+                .tracking(0.7)
+            Text(page.weekdayLabel)
+        }
+        .font(.system(size: 10, weight: .medium, design: .serif))
+        .foregroundStyle(Palette.muted)
+        .lineLimit(1)
     }
 
     private func bodyPreview(size: CGSize, includeRules: Bool) -> some View {
@@ -744,7 +798,7 @@ private struct PaperTextEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? NSTextView else { return }
-        if textView.string != text {
+        if !textView.hasMarkedText(), textView.string != text {
             configure(textView)
         }
     }
