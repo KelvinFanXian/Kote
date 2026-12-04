@@ -168,10 +168,13 @@ private final class NotebookStore: ObservableObject {
     @Published private(set) var pages: [NotebookPage]
     @Published private(set) var selectedIndex = 0
     @Published private(set) var saveError: String?
+    @Published private(set) var selectionError: String?
 
     let directoryURL: URL
     private let fileURL: URL
+    private let selectionURL: URL
     private let fetchWeather: @MainActor (Date) async -> PageWeather?
+    private var savedPageID: UUID?
 
     static var defaultDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -189,6 +192,7 @@ private final class NotebookStore: ObservableObject {
         self.directoryURL = directoryURL
         self.fetchWeather = fetchWeather
         fileURL = directoryURL.appendingPathComponent("pages.json")
+        selectionURL = directoryURL.appendingPathComponent("last-page.txt")
         try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
 
         if FileManager.default.fileExists(atPath: fileURL.path) {
@@ -205,6 +209,13 @@ private final class NotebookStore: ObservableObject {
             }
         } else {
             pages = [NotebookPage()]
+        }
+
+        if let bookmark = try? String(contentsOf: selectionURL, encoding: .utf8),
+           let pageID = UUID(uuidString: bookmark),
+           let index = pages.firstIndex(where: { $0.id == pageID }) {
+            selectedIndex = index
+            savedPageID = pageID
         }
     }
 
@@ -248,6 +259,7 @@ private final class NotebookStore: ObservableObject {
     func select(_ index: Int) {
         guard pages.indices.contains(index) else { return }
         selectedIndex = index
+        rememberCurrentPage()
     }
 
     func save() {
@@ -256,8 +268,21 @@ private final class NotebookStore: ObservableObject {
             let data = try JSONEncoder().encode(pages)
             try data.write(to: fileURL, options: .atomic)
             saveError = nil
+            rememberCurrentPage()
         } catch {
             saveError = "保存失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func rememberCurrentPage() {
+        let pageID = currentPage.id
+        guard savedPageID != pageID else { return }
+        do {
+            try Data(pageID.uuidString.utf8).write(to: selectionURL, options: .atomic)
+            savedPageID = pageID
+            selectionError = nil
+        } catch {
+            selectionError = "页面位置保存失败：\(error.localizedDescription)"
         }
     }
 }
@@ -352,7 +377,7 @@ private struct NotebookView: View {
 
     private var pageStatus: String? {
         if keyboard.mode == .command { return ":" + keyboard.command }
-        return store.saveError ?? keyboard.message
+        return store.saveError ?? store.selectionError ?? keyboard.message
     }
 
     private func perform(_ action: NotebookKeyboard.Action) {
