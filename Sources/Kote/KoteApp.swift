@@ -578,12 +578,7 @@ private struct PaperPage: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 pageHeader
-
-                Rectangle()
-                    .fill(Palette.gold.opacity(0.44))
-                    .frame(height: 1)
-                    .padding(.top, 15)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 15)
 
                 GeometryReader { geometry in
                     if let onBodyChange {
