@@ -4,11 +4,11 @@ import Combine
 @MainActor
 final class NotebookKeyboard: ObservableObject {
     enum Mode: Equatable {
-        case normal, insert, title, command, help, confirmDelete
+        case normal, insert, command, help, confirmDelete
     }
 
     enum Action {
-        case turn(Int), jump(Int), addPage, deletePage, rename(String), write(close: Bool), openFolder
+        case turn(Int), jump(Int), addPage, deletePage, write(close: Bool), openFolder
     }
 
     @Published private(set) var mode: Mode = .normal {
@@ -60,9 +60,9 @@ final class NotebookKeyboard: ObservableObject {
         let key = event.charactersIgnoringModifiers ?? ""
 
         if modifiers.contains(.command) { return false }
-        if modifiers.contains(.option) { return mode != .insert && mode != .title }
+        if modifiers.contains(.option) { return mode != .insert }
 
-        let isEditing = mode == .insert || mode == .title
+        let isEditing = mode == .insert
         let isControl = modifiers.contains(.control)
         let isEscape = event.keyCode == 53 || (isControl && key == "[")
         let exitsEditing = isEditing && isControl && key.lowercased() == "c"
@@ -73,17 +73,13 @@ final class NotebookKeyboard: ObservableObject {
         }
 
         if isEscape || exitsEditing {
-            if mode == .title { finishTitleIfNeeded() }
-            else { setMode(.normal) }
+            setMode(.normal)
             return true
         }
 
         switch mode {
         case .insert:
             return false
-        case .title:
-            if isReturn { finishTitleIfNeeded() }
-            return isReturn
         case .help:
             if isReturn || key == "?" || key == "q" { setMode(.normal) }
             return true
@@ -112,14 +108,6 @@ final class NotebookKeyboard: ObservableObject {
             }
             return handleNormalKey(key, event: event, control: isControl)
         }
-    }
-
-    func finishTitleIfNeeded() {
-        guard mode == .title else { return }
-        let input = window?.firstResponder as? NSTextView
-        let title = input?.isFieldEditor == true ? input?.string : nil
-        setMode(.normal)
-        if let title { actions.send(.rename(title)) }
     }
 
     private func setMode(_ next: Mode) {
@@ -267,7 +255,6 @@ final class NotebookKeyboard: ObservableObject {
         case "w": actions.send(.write(close: false))
         case "q": window?.close()
         case "wq": actions.send(.write(close: true))
-        case "e", "title": setMode(.title)
         case "new": actions.send(.addPage)
         case "n", "next": actions.send(.turn(1))
         case "prev": actions.send(.turn(-1))

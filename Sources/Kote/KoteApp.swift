@@ -51,15 +51,7 @@ private final class KoteAppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        keyboard.finishTitleIfNeeded()
-        return .terminateNow
-    }
-
-    @objc private func closeNotebook() {
-        keyboard.finishTitleIfNeeded()
-        window?.close()
-    }
+    @objc private func closeNotebook() { window?.close() }
     @objc private func minimizeNotebook() { window?.miniaturize(nil) }
     @objc private func showShortcuts() { keyboard.showHelp() }
     @objc private func openWeatherSource() { NSWorkspace.shared.open(PageWeather.sourceURL) }
@@ -140,11 +132,18 @@ private enum NotebookFont {
 
 private struct NotebookPage: Codable, Identifiable {
     var id = UUID()
-    var title = ""
+    // Keep the old field so earlier versions can still read the notebook.
+    private var title: String? = ""
     var body = ""
     var createdAt = Date()
     var creationTimeZone: String? = TimeZone.current.identifier
     var weather: PageWeather?
+
+    mutating func mergeLegacyTitle() {
+        guard let title, !title.isEmpty else { return }
+        body = body.isEmpty ? title : title + "\n" + body
+        self.title = ""
+    }
 
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -197,7 +196,10 @@ private final class NotebookStore: ObservableObject {
 
         if FileManager.default.fileExists(atPath: fileURL.path) {
             do {
-                let decoded = try JSONDecoder().decode([NotebookPage].self, from: Data(contentsOf: fileURL))
+                var decoded = try JSONDecoder().decode([NotebookPage].self, from: Data(contentsOf: fileURL))
+                for index in decoded.indices {
+                    decoded[index].mergeLegacyTitle()
+                }
                 pages = decoded.isEmpty ? [NotebookPage()] : decoded
             } catch {
                 let recoveryURL = directoryURL.appendingPathComponent(
@@ -217,12 +219,6 @@ private final class NotebookStore: ObservableObject {
             selectedIndex = index
             savedPageID = pageID
         }
-    }
-
-    func updateTitle(_ title: String, pageID: UUID) {
-        guard let index = pages.firstIndex(where: { $0.id == pageID }), pages[index].title != title else { return }
-        pages[index].title = title
-        save()
     }
 
     func updateBody(_ body: String, pageID: UUID) {
@@ -303,7 +299,6 @@ private struct NotebookView: View {
 
     @ObservedObject var keyboard: NotebookKeyboard
     @StateObject private var store = NotebookStore()
-    @FocusState private var titleFocused: Bool
     @State private var pageTurn: PageTurn?
     @State private var flipProgress = 0.0
 
@@ -326,9 +321,6 @@ private struct NotebookView: View {
                     EmptyView()
                 }
             }
-            .onChange(of: keyboard.mode) { _, mode in
-                titleFocused = mode == .title
-            }
             .onReceive(keyboard.actions, perform: perform)
     }
 
@@ -345,7 +337,7 @@ private struct NotebookView: View {
                 shortcutRow("x / dd / yy / p", "删字、删行、复制行、粘贴")
                 shortcutRow("u / Ctrl-r", "撤销、重做")
                 shortcutRow("[ ] / :数字", "上一页、下一页、跳到指定页")
-                shortcutRow(":title / :new", "改标题、新建一页")
+                shortcutRow(":new", "新建一页")
                 shortcutRow(":delete / :folder", "删除当前页、打开笔记目录")
                 shortcutRow(":w / :q / :wq", "保存、关窗、保存后关窗")
                 shortcutRow("⌘M / ⌘Q / ⌘/", "最小化、退出、查看快捷键")
@@ -397,8 +389,6 @@ private struct NotebookView: View {
                 return
             }
             store.removeCurrentPage()
-        case .rename(let title):
-            store.updateTitle(title, pageID: store.currentPage.id)
         case .write(let close):
             store.save()
             if store.saveError == nil {
@@ -457,9 +447,7 @@ private struct NotebookView: View {
             pageNumber: store.pages.firstIndex(where: { $0.id == page.id }).map { $0 + 1 } ?? store.selectedIndex + 1,
             fontName: NotebookFont.name,
             keyboard: keyboard,
-            titleFocus: $titleFocused,
             status: editable ? pageStatus : nil,
-            onTitleChange: editable && keyboard.mode == .title ? { store.updateTitle($0, pageID: page.id) } : nil,
             onBodyChange: editable ? { store.updateBody($0, pageID: page.id) } : nil
         )
         .frame(width: 370, height: 470)
@@ -556,9 +544,7 @@ private struct PaperPage: View {
     let pageNumber: Int
     let fontName: String
     let keyboard: NotebookKeyboard
-    let titleFocus: FocusState<Bool>.Binding
     let status: String?
-    let onTitleChange: ((String) -> Void)?
     let onBodyChange: ((String) -> Void)?
 
     var body: some View {
@@ -597,30 +583,7 @@ private struct PaperPage: View {
                     .fill(Palette.gold.opacity(0.44))
                     .frame(height: 1)
                     .padding(.top, 15)
-                    .padding(.bottom, 20)
-
-                if let onTitleChange {
-                    TextField("这一页的名字", text: Binding(
-                        get: { page.title },
-                        set: { onTitleChange($0) }
-                    ))
-                    .textFieldStyle(.plain)
-                    .font(.custom(fontName, size: 24))
-                    .foregroundStyle(Palette.ink)
-                    .focused(titleFocus)
-                } else {
-                    Text(page.title.isEmpty ? "这一页的名字" : page.title)
-                        .font(.custom(fontName, size: 24))
-                        .foregroundStyle(page.title.isEmpty ? Palette.muted.opacity(0.58) : Palette.ink)
-                        .lineLimit(1)
-                }
-
-                Text("·  ·  ·")
-                    .font(.system(size: 13, weight: .light))
-                    .tracking(4)
-                    .foregroundStyle(Palette.gold)
-                    .padding(.top, 8)
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 12)
 
                 GeometryReader { geometry in
                     if let onBodyChange {
@@ -629,15 +592,8 @@ private struct PaperPage: View {
                             set: { onBodyChange($0) }
                         ), fontName: fontName, keyboard: keyboard)
                         .id(page.id)
-                        .overlay {
-                            if page.body.isEmpty {
-                                bodyPreview(size: geometry.size, includeRules: false)
-                                    .accessibilityHidden(true)
-                                    .allowsHitTesting(false)
-                            }
-                        }
                     } else {
-                        bodyPreview(size: geometry.size, includeRules: true)
+                        bodyPreview(size: geometry.size)
                     }
                 }
 
@@ -688,20 +644,13 @@ private struct PaperPage: View {
         .lineLimit(1)
     }
 
-    private func bodyPreview(size: CGSize, includeRules: Bool) -> some View {
-        let isPlaceholder = page.body.isEmpty
-        let attributes = PaperBodyLayout.attributes(fontName: fontName, isPlaceholder: isPlaceholder)
-        let text = NSAttributedString(
-            string: isPlaceholder ? "写下此刻，或一点小小的念头…" : page.body,
-            attributes: attributes
-        )
+    private func bodyPreview(size: CGSize) -> some View {
+        let text = NSAttributedString(string: page.body, attributes: PaperBodyLayout.attributes(fontName: fontName))
 
         return ZStack(alignment: .topLeading) {
-            if includeRules {
-                Path(PaperBodyLayout.rules(in: CGRect(origin: .zero, size: size)))
-                    .stroke(Color(nsColor: PaperBodyLayout.ruleColor), lineWidth: 1)
-            }
-            if size.width > 0, size.height > 0 {
+            Path(PaperBodyLayout.rules(in: CGRect(origin: .zero, size: size)))
+                .stroke(Color(nsColor: PaperBodyLayout.ruleColor), lineWidth: 1)
+            if !page.body.isEmpty, size.width > 0, size.height > 0 {
                 Image(nsImage: PaperBodyLayout.preview(text, size: size))
             }
         }
@@ -713,7 +662,7 @@ private enum PaperBodyLayout {
     static let fontSize: CGFloat = 21
     static let ruleColor = NSColor(srgbRed: 0.29, green: 0.39, blue: 0.34, alpha: 0.16)
 
-    static func attributes(fontName: String, isPlaceholder: Bool = false) -> [NSAttributedString.Key: Any] {
+    static func attributes(fontName: String) -> [NSAttributedString.Key: Any] {
         let font = NSFont(name: fontName, size: fontSize) ?? NSFont.systemFont(ofSize: fontSize)
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = rowHeight
@@ -723,9 +672,7 @@ private enum PaperBodyLayout {
             .font: font,
             .paragraphStyle: paragraph,
             .baselineOffset: baselineOffset(for: font),
-            .foregroundColor: isPlaceholder
-                ? NSColor(srgbRed: 0.48, green: 0.47, blue: 0.40, alpha: 0.58)
-                : NSColor(srgbRed: 0.22, green: 0.27, blue: 0.24, alpha: 1)
+            .foregroundColor: NSColor(srgbRed: 0.22, green: 0.27, blue: 0.24, alpha: 1)
         ]
     }
 
